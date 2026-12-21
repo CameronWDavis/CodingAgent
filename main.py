@@ -1,12 +1,15 @@
 import argparse
-import json
 import os
+import sys
 
 from dotenv import load_dotenv
 from openai import OpenAI
 
 from call_function import available_functions, call_function
 from prompts import system_prompt
+
+
+MAX_ITERATIONS = 20
 
 
 def main():
@@ -30,29 +33,41 @@ def main():
         {"role": "user", "content": args.prompt},
     ]
 
-    response = client.chat.completions.create(
-        model="openrouter/free",
-        messages=messages,
-        tools=available_functions,
-    )
-
     if args.verbose:
         print(f"User prompt: {args.prompt}")
-        if response.usage:
+
+    for _ in range(MAX_ITERATIONS):
+        response = client.chat.completions.create(
+            model="openrouter/free",
+            messages=messages,
+            tools=available_functions,
+        )
+
+        if args.verbose and response.usage:
             print(f"Prompt tokens: {response.usage.prompt_tokens}")
             print(f"Response tokens: {response.usage.completion_tokens}")
 
-    message = response.choices[0].message
+        # Remember what the model said
+        message = response.choices[0].message
+        messages.append(message)
 
-    if message.tool_calls:
+        # No function calls means this is the final answer
+        if not message.tool_calls:
+            print("Final response:")
+            print(message.content)
+            return
+
+        # Run each function and give the model its result
         for tool_call in message.tool_calls:
             result_message = call_function(tool_call, args.verbose)
             if not result_message["content"]:
                 raise RuntimeError(f"Empty result from {tool_call.function.name}")
             if args.verbose:
                 print(f"-> {result_message['content']}")
-    else:
-        print(message.content)
+            messages.append(result_message)
+
+    print(f"Error: no final response after {MAX_ITERATIONS} iterations")
+    sys.exit(1)
 
 
 if __name__ == "__main__":
